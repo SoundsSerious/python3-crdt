@@ -1,290 +1,207 @@
-class ORSetFunctions:
+class ORSet:
     """
-    A class to provide static methods to ORSet Class
-    """
-
-    @staticmethod
-    def add(payload, elem, unique_tag):
-        """
-        The function to add an element with it's unique tag to ORSet object's payload.
-
-        Args:
-            payload (list): Payload in which element has to be added.
-            elem (any_type): The element to be added.
-            unique_tag (any_type): Tag to identify element.
-
-        Returns:
-            payload (list): Payload in which element is added.
-        """
-
-        # Bool value to check if element already in payload
-        found = False
-        for item in payload:
-
-            # If element already in payload, add unique_tag to it's tag_list
-            if elem == item["elem"]:
-                item["tags"].append(unique_tag)
-                found = True
-                break
-
-        # If element not in payload, add element with unique tag
-        if not found:
-            payload.append({"elem": elem, "tags": [unique_tag]})
-
-        # Sort the payload
-        payload.sort(key=lambda i: i['elem'])
-
-        return payload
-
-    @staticmethod
-    def remove(payloadA, payloadR, elem):
-        """
-        The function to remove an element from ORSet object's payload.
-
-        Args:
-            payloadA (list): Payload in which elements to be added are added.
-            payloadR (list): Payload in which elements to be removed are added.
-            elem (any_type): The element to be removed.
-
-        Note:
-            It searches for element in payloadA,
-            and copies it's tags to payloadR
-
-        Returns:
-            payloadR (list): Payload in which elements to be removed are added.
-        """
-
-        # Search for element in payloadA and collect it's tags
-        elem_tags = []
-        if len(payloadA):
-            for item in payloadA:
-                if elem == item["elem"]:
-                    elem_tags += item["tags"]
-                    break
-        else:
-            return
-
-        # Bool value to check if element already in payloadR
-        found = False
-        for item in payloadR:
-
-            # If element already in payloadR, merge tags from elem_tags list.
-            if elem == item["elem"]:
-                item["tags"] = item["tags"] + list(set(elem_tags) - set(item["tags"]))
-                found = True
-                break
-
-        # If element not in payloadR, add element with elem_tags list
-        if not found:
-            payloadR.append({"elem": elem, "tags": elem_tags})
-
-        # Sort the payload
-        payloadR.sort(key=lambda i: i['elem'])
-
-        return payloadR
-
-    @staticmethod
-    def compare(payload1, payload2):
-        """
-        The function to compare two ORSet objects' payloads.
-
-        Args:
-            payload1 (list): Payload to be compared with.
-            payload2 (list): Payload to be compared to.
-
-        Returns:
-            bool: True if payloads of both objects are same, False otherwise.
-        """
-
-        if len(payload1):
-            for item1 in payload1:
-                for item2 in payload2:
-                    if item1 != item2:
-                        return False
-        else:
-            # print("No elements added")
-            return False
-        return True
-
-    @staticmethod
-    def merge(payload1, payload2):
-        """
-        The function to merge the payload2 to payload1.
-
-        Args:
-            payload1 (list): Payload to be merged to.
-            payload2 (list): Payload to be merged from.
-
-        Returns:
-            payload1 (list): Payload merged to.
-        """
-
-        for item2 in payload2:
-            found = False
-            for item1 in payload1:
-                if item1['elem'] == item2['elem']:
-                    item1["tags"] = item1["tags"] + list(set(item2["tags"]) - set(item1["tags"]))
-                    found = True
-                    break
-            if not found:
-                payload1.append({"elem": item2["elem"], "tags": item2["tags"]})
-
-        # Sort the payload.
-        payload1.sort(key=lambda i: i['elem'])
-
-        return payload1
-
-    @staticmethod
-    def display(name, payload):
-        """
-        The function to print the object.
-
-        Args:
-            name (string): Payload type.
-            payload (list): Payload to display.
-
-        Returns:
-            -1: If no element in the payload
-        """
-
-        # Prints the type name of the payload
-        print("{}: ".format(name))
-
-        # Prints elements with timestamps in microseconds
-        if len(payload):
-            for item in payload:
-                print("{}:{}".format(item["elem"], item["tags"]))
-                pass
-        else:
-            # print("No elements to show")
-            return -1
-
-    @staticmethod
-    def query(elem, payload):
-        """
-        The function to return tags list if element is present in the payload.
-
-        Args:
-            elem (any_type): The element to be searched for.
-            payload (list): Payload to query from.
-
-        Returns:
-            list: Tags list if element is present in the payload, Empty list otherwise.
-        """
-
-        if len(payload):
-            for item in payload:
-                if elem == item["elem"]:
-                    return item["tags"]
-            return []
-        else:
-            # print("No elements to query")
-            return []
-
-
-class ORSet():
-    """
-    Observed-Removed Set CRDT Implementation.
+    Observed-Remove Set CRDT Implementation.
 
     Notes:
-        Similar to LWW-Element-Set, except that it unique tags are used instead of timestamps.
-        For each element, a list of add/remove tags are maintained.
-        An element is added by adding a newly generated unique tag to the add-tag list for the element.
-        Removing an element involves copying all the tags in it’s add-tag list to it's remove-tag list.
-        An element is a member of the set iff there exists a tag in add-tag list which is not in remove-tag list.
+        Each element is tracked with a set of unique tags.  Adding an element
+        creates a new unique tag in A.  Removing an element copies all of its
+        *currently observed* tags from A into R.  An element is a member iff
+        it has at least one tag in A that is not in R.
+
+        **Add-wins semantics**: a concurrent add (new tag) and remove (old
+        tags) results in the element surviving, because the new tag was not
+        observed by the remover.
+
+        Internally uses ``dict[elem, set[tag]]`` for O(1) operations instead
+        of the original list-of-dicts approach.
 
     Attributes:
-        A (list): List of elements added.
-        R (list): List of elements removed.
+        A (dict): elem → set of add-tags.
+        R (dict): elem → set of remove-tags.
         id (any_type): ID of the class object.
-        orsetf (ORSetFunctions): ORSetFunctions object to access the static methods.
     """
 
     def __init__(self, id):
-        self.A = []
-        self.R = []
+        self._A = {}   # elem -> set(tags)
+        self._R = {}   # elem -> set(tags)
         self.id = id
-        self.orsetf = ORSetFunctions()
+
+    # ------------------------------------------------------------------
+    # Backwards-compatible properties: tests assert on list-of-dicts views
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _to_list_view(d):
+        """Convert internal dict repr to sorted list-of-dicts for compat."""
+        return sorted(
+            [{"elem": k, "tags": sorted(v)} for k, v in d.items()],
+            key=lambda i: i["elem"],
+        )
+
+    @property
+    def A(self):
+        return self._to_list_view(self._A)
+
+    @A.setter
+    def A(self, value):
+        if isinstance(value, list):
+            self._A = {item["elem"]: set(item["tags"]) for item in value}
+        else:
+            self._A = value
+
+    @property
+    def R(self):
+        return self._to_list_view(self._R)
+
+    @R.setter
+    def R(self, value):
+        if isinstance(value, list):
+            self._R = {item["elem"]: set(item["tags"]) for item in value}
+        else:
+            self._R = value
 
     def add(self, elem, unique_tag):
         """
-        The function to add the element.
+        Add *elem* with a new unique tag.
 
         Args:
-            elem (any_type): The element to be added.
-            unique_tag (any_type): Tag to identify element.
-
-        Note:
-            'elem' is added to payload 'A'
+            elem (any_type): The element to add.
+            unique_tag (any_type): Globally unique tag for this add operation.
         """
-
-        self.A = self.orsetf.add(self.A, elem, unique_tag)
+        if elem not in self._A:
+            self._A[elem] = set()
+        self._A[elem].add(unique_tag)
 
     def remove(self, elem):
         """
-        The function to remove the element.
+        Remove *elem* by copying all its currently-observed A-tags into R.
 
         Args:
-            elem (any_type): The element to be removed.
-
-        Note:
-            'elem' is added to payload 'R'
+            elem (any_type): The element to remove.
         """
-
-        self.R = self.orsetf.remove(self.A, self.R, elem)
+        tags = self._A.get(elem, set())
+        if not tags:
+            return
+        if elem not in self._R:
+            self._R[elem] = set()
+        self._R[elem] |= tags
 
     def query(self, elem):
         """
-        The function to return True if element is present in the payload.
+        Return True if *elem* has at least one A-tag not in R.
 
         Args:
-            elem (any_type): The element to be searched for.
+            elem (any_type): The element to check.
 
         Returns:
-            bool: True if element's tags present in the payload 'A' but not in payload 'R', False otherwise.
+            bool
         """
-
-        if set(self.orsetf.query(elem, self.A)) - set(self.orsetf.query(elem, self.R)):
-            return True
-        return False
+        a_tags = self._A.get(elem, set())
+        r_tags = self._R.get(elem, set())
+        return bool(a_tags - r_tags)
 
     def compare(self, orset):
         """
-        The function to compare the payloads with the argument's payloads.
+        Return True if self's A and R are subsets of *orset*'s.
 
         Args:
-            orset (ORSet): Object to be compared to.
-
-        Note:
-            Compares payload 'A' and payload 'R' of the objects
+            orset (ORSet): Object to compare to.
 
         Returns:
-            bool: True if payloads of both objects are same, False otherwise.
+            bool
         """
-
-        return self.orsetf.compare(self.A, orset.A) and self.orsetf.compare(self.A, orset.A)
+        for elem, tags in self._A.items():
+            other_tags = orset._A.get(elem, set())
+            if not tags <= other_tags:
+                return False
+        for elem, tags in self._R.items():
+            other_tags = orset._R.get(elem, set())
+            if not tags <= other_tags:
+                return False
+        return True
 
     def merge(self, orset):
         """
-        The function to merge the payloads with the argument's payloads.
+        Merge *orset* into this set (union tags per element for both A and R).
 
         Args:
-            orset (ORSet): Object to be merged from.
+            orset (ORSet): Object to merge from.
         """
+        for elem, tags in orset._A.items():
+            if elem not in self._A:
+                self._A[elem] = set()
+            self._A[elem] |= tags
 
-        # Merge payload 'A'
-        self.A = self.orsetf.merge(self.A, orset.A)
-
-        # Merge payload 'R'
-        self.R = self.orsetf.merge(self.R, orset.R)
+        for elem, tags in orset._R.items():
+            if elem not in self._R:
+                self._R[elem] = set()
+            self._R[elem] |= tags
 
     def display(self):
-        """
-        The function to print the object's payloads.
-        """
+        """Print both A and R payloads."""
+        print("A:")
+        for elem, tags in sorted(self._A.items()):
+            print(f"  {elem}: {sorted(tags)}")
+        print("R:")
+        for elem, tags in sorted(self._R.items()):
+            print(f"  {elem}: {sorted(tags)}")
 
-        # Display payload 'A'
-        self.orsetf.display('A', self.A)
+    # ------------------------------------------------------------------
+    # Delta helpers
+    # ------------------------------------------------------------------
+    def delta(self, other):
+        """
+        Return a new ORSet containing only tags in self that are not in other.
+        For both A and R, compute the set difference per element.
+        """
+        d = ORSet(self.id)
+        for elem, tags in self._A.items():
+            other_tags = other._A.get(elem, set())
+            diff = tags - other_tags
+            if diff:
+                d._A[elem] = diff
+        for elem, tags in self._R.items():
+            other_tags = other._R.get(elem, set())
+            diff = tags - other_tags
+            if diff:
+                d._R[elem] = diff
+        return d
 
-        # Display payload 'R'
-        self.orsetf.display('R', self.R)
+    # ------------------------------------------------------------------
+    # Membership helpers
+    # ------------------------------------------------------------------
+    def members(self):
+        """Return set of all elements currently in the set."""
+        result = set()
+        for elem in self._A:
+            if self.query(elem):
+                result.add(elem)
+        return result
+
+    def __len__(self):
+        return len(self.members())
+
+    def __iter__(self):
+        return iter(self.members())
+
+    def __contains__(self, elem):
+        return self.query(elem)
+
+    # ------------------------------------------------------------------
+    # Serialization for IPFS dag_put / dag_get
+    # ------------------------------------------------------------------
+    def to_dict(self):
+        """Serialize to a plain dict suitable for JSON / IPFS dag_put."""
+        return {
+            "type": "ORSet",
+            "id": self.id,
+            "A": {str(k): sorted(v) for k, v in self._A.items()},
+            "R": {str(k): sorted(v) for k, v in self._R.items()},
+        }
+
+    @classmethod
+    def from_dict(cls, d):
+        """Deserialize from a dict produced by to_dict()."""
+        obj = cls(d["id"])
+        obj._A = {k: set(v) for k, v in d["A"].items()}
+        obj._R = {k: set(v) for k, v in d["R"].items()}
+        return obj

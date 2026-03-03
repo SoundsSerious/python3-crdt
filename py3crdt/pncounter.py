@@ -1,4 +1,3 @@
-# Import PNCounter
 from .gcounter import GCounter
 
 
@@ -7,14 +6,14 @@ class PNCounter:
     Positive-Negative Counter CRDT Implementation.
 
     Notes:
-        This counter supports both increment and decrement operations.
-        It combines two G-Counters namely “P” (for incrementing) and “N” (for decrementing) counter.
-        The value of the counter is the value of the P counter minus the value of the N counter.
-        Merging involves merging the P and N counter independently.
+        Supports both increment and decrement by combining two GCounters:
+        P (positive / increment) and N (negative / decrement).
+        The effective value is P.query() - N.query().
+        Merging independently merges P and N.
 
     Attributes:
-        P (PNCounter): PNCounter object to increment counter.
-        N (PNCounter): PNCounter object to deceremnt counter.
+        P (GCounter): Positive (increment) counter.
+        N (GCounter): Negative (decrement) counter.
         id (any_type): ID of the class object.
     """
 
@@ -25,91 +24,96 @@ class PNCounter:
 
     def add_new_node(self, key):
         """
-        The function to add the key to the payload.
+        Add a node to both P and N counters.
 
         Args:
             key (any_type): The key of the node to be added.
-
-        Note:
-            Adds the key to both gcounter objects P and N.
         """
-
         self.P.add_new_node(key)
         self.N.add_new_node(key)
 
     def inc(self, key):
         """
-        The function to increment the key's value in payload.
+        Increment the counter for *key*.
 
         Args:
-            key (any_type): The key of the node to be added.
-
-        Note:
-            Increments the value of gcounter object P.
+            key (any_type): The key of the node to increment.
         """
-
         self.P.inc(key)
 
     def dec(self, key):
         """
-        The function to decrement the key's value in payload.
+        Decrement the counter for *key*.
 
         Args:
-            key (any_type): The key of the node to be added.
-
-        Note:
-            Increments the value of gcounter object N.
+            key (any_type): The key of the node to decrement.
         """
-
         self.N.inc(key)
 
     def query(self):
         """
-        The function to return the effective counter value.
-
-        Note:
-            Returns the difference between gcounter object P and N.
+        Return the effective counter value (P - N).
         """
-
         return self.P.query() - self.N.query()
 
     def compare(self, pnc2):
         """
-        The function to compare the payload value with argument's object's payload value.
+        Return True if self ≤ pnc2 (both P and N satisfy ≤).
 
         Args:
-            pnc2 (PNCounter): The PNCounter object to be compared.
+            pnc2 (PNCounter): The PNCounter object to compare.
 
         Returns:
-            bool: True if effective payload value is greater than that of argument's object, False otherwise.
+            bool
         """
-
         return self.P.compare(pnc2.P) and self.N.compare(pnc2.N)
 
     def merge(self, pnc2):
         """
-        The function to merge the PNCounter object's payload with the argument's payload.
+        Merge *pnc2* into this counter (independently merge P and N).
 
         Args:
-            pnc2 (PNCounter): The PNCounter object to be compared.
-
-        Note:
-            Merging occurs on the basis of the max value from the payloads for each key.
-            Merges both objects P and N.
+            pnc2 (PNCounter): The PNCounter object to merge from.
         """
-
         self.P.merge(pnc2.P)
         self.N.merge(pnc2.N)
 
-    def display(self, name):
-        """
-        The function to print the object's payloads.
-        """
-
-        # Display object P
-        print("{}.P: ".format(name), end="")
+    def display(self, name="PNCounter"):
+        """Print both sub-counters."""
+        print(f"{name}.P: ", end="")
         self.P.display()
-
-        # Display object N
-        print("{}.N: ".format(name), end="")
+        print(f"{name}.N: ", end="")
         self.N.display()
+
+    # ------------------------------------------------------------------
+    # Delta helpers
+    # ------------------------------------------------------------------
+    def delta(self, other):
+        """
+        Return a new PNCounter containing only slots where self > other
+        in either P or N.  Useful for bandwidth-efficient replication.
+        """
+        d = PNCounter(self.id)
+        d.P = self.P.delta(other.P)
+        d.N = self.N.delta(other.N)
+        return d
+
+    # ------------------------------------------------------------------
+    # Serialization for IPFS dag_put / dag_get
+    # ------------------------------------------------------------------
+    def to_dict(self):
+        """Serialize to a plain dict suitable for JSON / IPFS dag_put."""
+        return {
+            "type": "PNCounter",
+            "id": self.id,
+            "P": self.P.payload,
+            "N": self.N.payload,
+        }
+
+    @classmethod
+    def from_dict(cls, d):
+        """Deserialize from a dict produced by to_dict()."""
+        obj = cls(d["id"])
+        obj.P.payload = dict(d["P"])
+        obj.N.payload = dict(d["N"])
+        return obj

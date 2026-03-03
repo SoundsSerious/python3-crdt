@@ -1,221 +1,177 @@
 from datetime import datetime
 
 
-class LWWFunctions:
-    """
-    A class to provide static methods to LWWElementSet Class
-    """
-
-    @staticmethod
-    def update(payload, elem):
-        """
-        The function to add an element to Payload.
-
-        Args:
-            payload (list): payload in which element has to be added.
-            elem (any_type): The element to be added.
-
-        Returns:
-            payload (list): payload in which element is added.
-        """
-
-        # Boolean to keep track if elem present in the payload
-        elem_present = False
-
-        for i in range(len(payload)):
-            # If elem is present update the timestamp
-            if payload[i]['elem'] == elem:
-                payload[i]['timestamp'] = datetime.now()
-                elem_present = True
-        
-        # If elem is not present add the elem
-        if not elem_present:
-            payload.append({'elem': elem, 'timestamp': datetime.now()})
-
-        payload.sort(key=lambda i: i['elem'])
-
-        return payload
-
-    @staticmethod
-    def compare(payload1, payload2):
-        """
-        The function to compare two LWW objects' payload.
-
-        Args:
-            payload1 (list): payload to be compared with.
-            payload2 (list): payload to be compared to.
-
-        Returns:
-            bool: True if payload of both objects are same, False otherwise.
-        """
-
-        for item_1 in payload1:
-            if item_1 not in payload2:
-                return False
-        return True
-
-    @staticmethod
-    def merge(payload1, payload2):
-        """
-        The function to merge the payload2 to payload1.
-
-        Args:
-            payload1 (list): payload to be merged to.
-            payload2 (list): payload to be merged from.
-
-        Returns:
-            payload1 (list): payload merged to.
-        """
-
-        # Append the elements of argument's payload to the object's payload.
-        for item2 in payload2:
-            
-            # Boolean to keep track if item2 present in the payload1            
-            elem_found = False
-            
-            for i, item1 in enumerate(payload1):
-                # If item2's elem is present and its timestamp is greater than that of item1,
-                # update the timestamp
-                if item1['elem'] == item2['elem']:
-                    elem_found = True
-                
-                    if item1['timestamp'] < item2['timestamp']:
-                        payload1[i]['timestamp'] = item2['timestamp']
-
-            # If item2 is not present, add it to the payload1
-            if not elem_found:
-                payload1.append(item2)
-
-        payload1.sort(key=lambda i: i['elem'])
-        return payload1
-
-    @staticmethod
-    def display(name, payload):
-        """
-        The function to print the object.
-
-        Args:
-            name (string): payload type.
-            payload (list): payload to display.
-        """
-
-        # Prints the type name of the payload
-        print("{}: ".format(name), end="")
-
-        # Prints elements with timestamps in microseconds
-        for item in payload:
-            print("{}:{}".format(item["elem"], item["timestamp"].microsecond), end=", ")
-
-        # Prints a new line
-        print()
-
-
-class LWWElementSet():
+class LWWElementSet:
     """
     Last-Writer-Wins Element Set CRDT Implementation.
 
     Notes:
-        Similar to 2P-Set except each element is added/removed with a timestamp.
-        An element is a member of the set if it is in the “add” set but not in the “remove” set,
-        or if it is in both the “add” and “remove” set
-        then timestamp in “remove” set should be less than that of the latest timestamp in “add” set.
-        “Bias” comes into play, if timestamps are equal which can be towards “add” or “remove”.
-        In this set, an element can be reinserted after being removed and thus, it has an advantage over 2P-Set.
+        Similar to 2P-Set but each add/remove carries a timestamp.
+        An element is a member if its latest add-timestamp is greater than its
+        latest remove-timestamp (add-bias: equal timestamps → element is in).
+
+        Internally uses ``dict[elem, datetime]`` for O(1) operations.
 
     Attributes:
-        A (list): List of elements added.
-        R (list): List of elements removed.
+        A (dict): elem → latest add timestamp.
+        R (dict): elem → latest remove timestamp.
         id (any_type): ID of the class object.
-        lwf (LWWFunctions): LWWFunctions object to access the static methods.
     """
 
     def __init__(self, id):
-        self.A = []
-        self.R = []
+        self._A = {}   # elem -> datetime
+        self._R = {}   # elem -> datetime
         self.id = id
-        self.lwwf = LWWFunctions()
+
+    # ------------------------------------------------------------------
+    # Backwards-compatible list-of-dicts views for existing tests
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _to_list_view(d):
+        return sorted(
+            [{"elem": k, "timestamp": v} for k, v in d.items()],
+            key=lambda i: i["elem"],
+        )
+
+    @property
+    def A(self):
+        return self._to_list_view(self._A)
+
+    @A.setter
+    def A(self, value):
+        if isinstance(value, list):
+            self._A = {item["elem"]: item["timestamp"] for item in value}
+        else:
+            self._A = value
+
+    @property
+    def R(self):
+        return self._to_list_view(self._R)
+
+    @R.setter
+    def R(self, value):
+        if isinstance(value, list):
+            self._R = {item["elem"]: item["timestamp"] for item in value}
+        else:
+            self._R = value
 
     def add(self, elem):
-        """
-        The function to add the element.
-
-        Args:
-            elem (any_type): The element to be added.
-
-        Note:
-            'elem' is added to payload 'A'
-        """
-
-        self.A = self.lwwf.update(self.A, elem)
+        """Add *elem* with the current timestamp."""
+        now = datetime.now()
+        existing = self._A.get(elem)
+        if existing is None or now > existing:
+            self._A[elem] = now
 
     def remove(self, elem):
-        """
-        The function to remove the element.
-
-        Args:
-            elem (any_type): The element to be removed.
-
-        Note:
-            'elem' is added to payload 'R'
-        """
-
-        self.R = self.lwwf.update(self.R, elem)
+        """Remove *elem* with the current timestamp."""
+        now = datetime.now()
+        existing = self._R.get(elem)
+        if existing is None or now > existing:
+            self._R[elem] = now
 
     def query(self, elem):
         """
-        The function to return True if element is present in the payload.
-
-        Args:
-            elem (any_type): The element to be searched for.
-
-        Returns:
-            bool: True if element present in the payload 'A' with latest timestamp than in payload 'R', False otherwise.
+        Return True if *elem*'s latest add-timestamp >= its latest
+        remove-timestamp (add-bias).
         """
-
-        elem_in_a = [item for item in self.A if item['elem'] == elem]
-        if len(elem_in_a) != 0:
-            elem_in_r = [item for item in self.R if item['elem'] == elem]
-            if len(elem_in_r) == 0 or elem_in_r[-1]["timestamp"] < elem_in_a[-1]["timestamp"]:
-                return True
-        return False
+        a_ts = self._A.get(elem)
+        if a_ts is None:
+            return False
+        r_ts = self._R.get(elem)
+        if r_ts is None:
+            return True
+        return a_ts >= r_ts
 
     def compare(self, lww):
-        """
-        The function to compare the payload with the argument's payload.
-
-        Args:
-            lww (LWWElementSet): Object to be compared to.
-
-        Note:
-            Compares payload 'A' and payload 'R' of the objects
-
-        Returns:
-            bool: True if payload of both objects are same, False otherwise.
-        """
-
-        return self.lwwf.compare(self.A, lww.A) and self.lwwf.compare(self.R, lww.R)
+        """Return True if self's A and R are subsets of *lww*'s."""
+        for elem, ts in self._A.items():
+            other_ts = lww._A.get(elem)
+            if other_ts is None or ts > other_ts:
+                return False
+        for elem, ts in self._R.items():
+            other_ts = lww._R.get(elem)
+            if other_ts is None or ts > other_ts:
+                return False
+        return True
 
     def merge(self, lww):
-        """
-        The function to merge the payload with the argument's payload.
+        """Merge by taking the latest timestamp per element for both A and R."""
+        for elem, ts in lww._A.items():
+            existing = self._A.get(elem)
+            if existing is None or ts > existing:
+                self._A[elem] = ts
 
-        Args:
-            lww (LWWElementSet): Object to be merged from.
-        """
-
-        # Merge payload 'A'
-        self.A = self.lwwf.merge(self.A, lww.A)
-
-        # Merge payload 'R'
-        self.R = self.lwwf.merge(self.R, lww.R)
+        for elem, ts in lww._R.items():
+            existing = self._R.get(elem)
+            if existing is None or ts > existing:
+                self._R[elem] = ts
 
     def display(self):
-        """
-        The function to print the object's payload.
-        """
+        """Print both A and R."""
+        print("A: ", end="")
+        for elem, ts in sorted(self._A.items()):
+            print(f"{elem}:{ts.microsecond}", end=", ")
+        print()
+        print("R: ", end="")
+        for elem, ts in sorted(self._R.items()):
+            print(f"{elem}:{ts.microsecond}", end=", ")
+        print()
 
-        # Display payload 'A'
-        self.lwwf.display('A', self.A)
+    # ------------------------------------------------------------------
+    # Delta helpers
+    # ------------------------------------------------------------------
+    def delta(self, other):
+        """
+        Return a new LWWElementSet containing only entries in self where
+        self's timestamp > other's timestamp (or other doesn't have it).
+        """
+        d = LWWElementSet(self.id)
+        for elem, ts in self._A.items():
+            other_ts = other._A.get(elem)
+            if other_ts is None or ts > other_ts:
+                d._A[elem] = ts
+        for elem, ts in self._R.items():
+            other_ts = other._R.get(elem)
+            if other_ts is None or ts > other_ts:
+                d._R[elem] = ts
+        return d
 
-        # Display payload 'R'
-        self.lwwf.display('R', self.R)
+    # ------------------------------------------------------------------
+    # Membership helpers
+    # ------------------------------------------------------------------
+    def members(self):
+        """Return set of all elements currently in the set."""
+        return {elem for elem in self._A if self.query(elem)}
+
+    def __len__(self):
+        return len(self.members())
+
+    def __iter__(self):
+        return iter(self.members())
+
+    def __contains__(self, elem):
+        return self.query(elem)
+
+    # ------------------------------------------------------------------
+    # Serialization for IPFS dag_put / dag_get
+    # ------------------------------------------------------------------
+    def to_dict(self):
+        """Serialize to a plain dict suitable for JSON / IPFS dag_put."""
+        return {
+            "type": "LWWElementSet",
+            "id": self.id,
+            "A": {str(k): v.isoformat() for k, v in self._A.items()},
+            "R": {str(k): v.isoformat() for k, v in self._R.items()},
+        }
+
+    @classmethod
+    def from_dict(cls, d):
+        """Deserialize from a dict produced by to_dict()."""
+        obj = cls(d["id"])
+        obj._A = {k: datetime.fromisoformat(v) for k, v in d["A"].items()}
+        obj._R = {k: datetime.fromisoformat(v) for k, v in d["R"].items()}
+        return obj
+
+
+# Keep old name as alias for backwards compatibility
+LWWFunctions = None  # removed — methods are now on the class directly

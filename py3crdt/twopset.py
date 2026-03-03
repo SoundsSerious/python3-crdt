@@ -1,4 +1,3 @@
-# Import GSet
 from .gset import GSet
 
 
@@ -7,16 +6,13 @@ class TwoPSet:
     Two-Phase Set CRDT Implementation.
 
     Notes:
-        A set in which elements can be added as well as removed. It combines two G-Sets namely “add” and “remove” set.
-        For adding/removing an element, it is inserted in the “add”/“remove” set.
-        An element is a member of the set if it is in the “add” set but not in the “remove” set.
-        Query function returns whether the element is a member of the set or not.
-        Hence, if an element is removed, query will never return True for that element, so it cannot be re-added.
-        Merging involves union of the “add”/“remove” sets.
+        Elements can be added then removed, but once removed they can never be
+        re-added.  Combines two GSets: A (add-set) and R (remove-set / tombstones).
+        An element is a member iff it is in A and NOT in R.
 
     Attributes:
-        A (list): List of elements added.
-        R (list): List of elements removed.
+        A (GSet): Add-set.
+        R (GSet): Remove-set (tombstones).
         id (any_type): ID of the class object.
     """
 
@@ -26,83 +22,78 @@ class TwoPSet:
         self.id = id
 
     def add(self, elem):
-        """
-        The function to add the element.
-
-        Args:
-            elem (any_type): The element to be added.
-
-        Note:
-            'elem' is added to payload 'A'
-        """
-
+        """Add *elem* to the set."""
         self.A.add(elem)
 
     def remove(self, elem):
-        """
-        The function to remove the element.
-
-        Args:
-            elem (any_type): The element to be removed.
-
-        Note:
-            'elem' is added to payload 'R'
-        """
-
+        """Remove *elem* (tombstone — cannot be re-added)."""
         self.R.add(elem)
 
     def query(self, elem):
-        """
-        The function to return True if element is present in the payload.
-
-        Args:
-            elem (any_type): The element to be searched for.
-
-        Returns:
-            bool: True if element's tags present in the payload 'A' but not in payload 'R', False otherwise.
-        """
-
+        """Return True if *elem* is in A and NOT in R."""
         return self.A.query(elem) and not self.R.query(elem)
 
     def compare(self, tps2):
-        """
-        The function to compare the payloads with the argument's payloads.
-
-        Args:
-            tps2 (TwoPSet): Object to be compared to.
-
-        Note:
-            Compares payload 'A' and payload 'R' of the objects
-
-        Returns:
-            bool: True if payloads of both objects are same, False otherwise.
-        """
-
+        """Return True if both A and R are subsets of *tps2*'s."""
         return self.A.compare(tps2.A) and self.R.compare(tps2.R)
 
     def merge(self, tps2):
-        """
-        The function to merge the payloads with the argument's payloads.
-
-        Args:
-            tps2 (TwoPSet): Object to be merged from.
-        """
-
-        # Merge payload 'A'
+        """Merge by independently merging A and R."""
         self.A.merge(tps2.A)
-
-        # Merge payload 'R'
         self.R.merge(tps2.R)
 
     def display(self):
-        """
-        The function to print the object's payloads.
-        """
-
-        # Display payload 'A'
+        """Print both sub-sets."""
         print("A: ", end="")
         self.A.display()
-
-        # Display payload 'R'
         print("R: ", end="")
         self.R.display()
+
+    # ------------------------------------------------------------------
+    # Delta helpers
+    # ------------------------------------------------------------------
+    def delta(self, other):
+        """
+        Return a new TwoPSet containing only elements in self's A or R
+        that are not in other's A or R.
+        """
+        d = TwoPSet(self.id)
+        d.A = self.A.delta(other.A)
+        d.R = self.R.delta(other.R)
+        return d
+
+    # ------------------------------------------------------------------
+    # Membership helpers
+    # ------------------------------------------------------------------
+    def members(self):
+        """Return set of all elements currently in the set (in A, not in R)."""
+        return self.A._set - self.R._set
+
+    def __len__(self):
+        return len(self.members())
+
+    def __iter__(self):
+        return iter(self.members())
+
+    def __contains__(self, elem):
+        return self.query(elem)
+
+    # ------------------------------------------------------------------
+    # Serialization for IPFS dag_put / dag_get
+    # ------------------------------------------------------------------
+    def to_dict(self):
+        """Serialize to a plain dict suitable for JSON / IPFS dag_put."""
+        return {
+            "type": "TwoPSet",
+            "id": self.id,
+            "A": self.A.payload,
+            "R": self.R.payload,
+        }
+
+    @classmethod
+    def from_dict(cls, d):
+        """Deserialize from a dict produced by to_dict()."""
+        obj = cls(d["id"])
+        obj.A.payload = d["A"]
+        obj.R.payload = d["R"]
+        return obj
